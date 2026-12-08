@@ -2,7 +2,9 @@ NOTES:
 
 What I changed in elevator_simulation.py:
 - the big confusing methods in the Controllers I broke into a few helper function so hopefully they're more readable
-- both the controllers already worked for n elevators as written, so i just renamed to what they actually do: the first one sends the lowest index elevator that is available to a call, the second sends the closest available (it only overrides one method which is very nice now)
+- both the controllers already worked for n elevators as written, so i just renamed to what they actually do:
+     the first one sends the lowest index elevator that is available to a call, the second sends the closest
+      available (it only overrides one method which is very nice now)
 - i changed some of the method names to be in my opinion clearer (for example apply_action is now instruct_car)
 
 
