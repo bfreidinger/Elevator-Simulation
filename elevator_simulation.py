@@ -10,6 +10,7 @@ import numpy as np
 CAPACITY = 15
 TRAVEL_PER_FLOOR = 2  # seconds
 IDLE, MOVING, DWELL = 0, 1, 2
+DIRECTION_NAME = {-1: "down", 0: "idle", 1: "up"}
 
 
 # One object follows one rider from arrival in the hall through drop-off.
@@ -126,6 +127,7 @@ class Controller(ABC):
     def __init__(self, floors, elevators):
         self.floors = floors
         self.elevators = elevators
+        self.trace = None
 
     @abstractmethod
     def choose_action(self, elevator):
@@ -160,9 +162,12 @@ class SimpleElevatorController(Controller):
         # Oldest call first. Equal arrival times are ordered by floor, then direction.
         for _, number, direction in sorted(calls):
             if not available:
-                break 
+                break
             car = self.pick_car(available, number)
             self.targets[car] = (number, direction)
+            if self.trace:
+                self.trace(f"ASSIGN car {car.id} at floor {car.floor} to floor {number} "
+                           f"{DIRECTION_NAME[direction]} (first available)")
             # Each car gets at most one hall-call reservation in this round.
             available.remove(car)
 
@@ -236,6 +241,9 @@ class TwoElevatorController(Controller):
                 break
             car = self.pick_car(available, number)
             self.targets[car] = (number, direction)
+            if self.trace:
+                self.trace(f"ASSIGN car {car.id} at floor {car.floor} to floor {number} "
+                           f"{DIRECTION_NAME[direction]} (nearest available)")
             # Each car gets at most one hall-call reservation in this round.
             available.remove(car)
 
@@ -283,7 +291,7 @@ class TwoElevatorController(Controller):
 # the state at one instant and can schedule work that finishes later.
 class Simulation:
     def __init__(self, num_floors, num_elevators, arrival_lambdas, destination_dist,
-                 controller_type, sim_seed, end_time, dwell_time=3, opening_time=1):
+                 controller_type, sim_seed, end_time, dwell_time=10, opening_time=1, verbose=False):
         if num_floors < 2 or num_elevators < 1:
             raise ValueError("Provide at least two floors and one elevator.")
         self.arrival_lambdas = np.asarray(arrival_lambdas, dtype=float)
@@ -303,6 +311,9 @@ class Simulation:
         self.floors = [Floor(i) for i in range(num_floors)]
         self.elevator_list = [Elevator(0, i) for i in range(num_elevators)]
         self.controller = controller_type(self.floors, self.elevator_list)
+        self.verbose = verbose
+        if verbose:
+            self.controller.trace = self.trace
         self.events = []
         self.event_id = 0
         self.passengers = []
@@ -354,6 +365,9 @@ class Simulation:
         return rng.choice(len(self.floors), size=len(self.arrivals_by_floor[floor]),
                           p=probabilities)
 
+    def trace(self, message):
+        print(f"[{self.time:9.3f} s] {message}")
+
     def schedule_event(self, time, function, *args):
         # Store the callback and its arguments for later. The earliest time wins;
         # event_id breaks exact ties in insertion order at the same clock time.
@@ -371,6 +385,10 @@ class Simulation:
 
     def floor_arrival(self, floor, passenger):
         floor.add(passenger)
+        if self.verbose:
+            self.trace(f"CALL passenger {passenger.id}: floor {floor.number} to "
+                       f"{passenger.destination}, {DIRECTION_NAME[passenger.direction]}, "
+                       f"{len(floor.queues[passenger.direction])} waiting in this direction")
         self.dispatch_idle()
 
     # Only stationary cars ready for a decision are polled. A moving car
@@ -384,6 +402,9 @@ class Simulation:
         # MOVE uses the travel direction; OPEN announces the boarding direction.
         # WAIT leaves the car idle until a later event triggers dispatch.
         action, direction = self.controller.choose_action(elevator)
+        if self.verbose:
+            self.trace(f"DECIDE car {elevator.id} at floor {elevator.floor}: "
+                       f"{action} {DIRECTION_NAME[direction]}, onboard={len(elevator.passengers)}")
         if action == "WAIT" and direction == 0:
             elevator.direction = 0
             elevator.set_status(IDLE, self.time)
@@ -402,6 +423,9 @@ class Simulation:
         if not 0 <= next_floor < len(self.floors):
             raise ValueError(f"Car {elevator.id} tried to leave the building.")
         elevator.direction = direction
+        if self.verbose:
+            self.trace(f"MOVE car {elevator.id}: floor {elevator.floor} to {next_floor}, "
+                       f"arrival due at {self.time + TRAVEL_PER_FLOOR:.3f} s")
         elevator.next_floor = next_floor
         elevator.set_status(MOVING, self.time)
         self.schedule_event(self.time + TRAVEL_PER_FLOOR, self.elevator_arrival, elevator)
@@ -410,22 +434,38 @@ class Simulation:
         # Finish the trip before asking for a decision at this floor. If the car
         # moves again immediately, zero simulated seconds pass while it is idle.
         elevator.step()
+        if self.verbose:
+            self.trace(f"ARRIVE car {elevator.id} at floor {elevator.floor}")
         elevator.set_status(IDLE, self.time)
         self.dispatch_idle()
 
     def doors_open(self, floor, elevator, direction):
         # Doors are fully open now. Let riders off first so the vacated seats
         # are available to the queue for the announced direction.
-        elevator.depart(self.time)
+        if self.verbose:
+            self.trace(f"DOORS OPEN car {elevator.id} at floor {floor.number}, "
+                       f"boarding {DIRECTION_NAME[direction]}")
+        departed = elevator.depart(self.time)
         # Board once at this instant. Someone arriving later during dwell joins
         # the queue for a subsequent boarding event.
-        elevator.board(floor.queues[direction], self.time)
+        boarded = elevator.board(floor.queues[direction], self.time)
+        if self.verbose:
+            for rider in departed:
+                self.trace(f"EXIT passenger {rider.id} from car {elevator.id} at floor "
+                           f"{floor.number}, total time={rider.total_time:.3f} s")
+            for rider in boarded:
+                self.trace(f"BOARD passenger {rider.id} in car {elevator.id} for floor "
+                           f"{rider.destination}, wait={rider.wait_time:.3f} s")
+            self.trace(f"LOAD car {elevator.id}: {len(elevator.passengers)}/{elevator.capacity}, "
+                       f"{len(floor.queues[direction])} still waiting {DIRECTION_NAME[direction]}")
         self.schedule_event(self.time + self.dwell_time, self.doors_close, elevator)
         self.dispatch_idle()
 
     # With riders aboard, honor the announced direction for one floor. An
     # empty car can immediately reconsider the remaining hall calls.
     def doors_close(self, elevator):
+        if self.verbose:
+            self.trace(f"DOORS CLOSED car {elevator.id} at floor {elevator.floor}")
         if elevator.passengers:
             self.move_elevator(elevator, elevator.direction)
         else:
@@ -434,14 +474,17 @@ class Simulation:
 
 
 if __name__ == "__main__":
+    trace = True  # Set to False for summary statistics only.
     # Edit the example here. Rates are passengers per second on each floor.
     # This example changes both fleet size and dispatch policy. To isolate
     # the effect of the policy, run both controllers with the same fleet size.
     for count, policy in [(1, SimpleElevatorController), (2, TwoElevatorController)]:
-        sim = Simulation(num_floors=6, num_elevators=count,
-                         arrival_lambdas=[1/20] + [1/60] * 5,
-                         destination_dist=[5, 1, 1, 1, 1, 1],
-                         controller_type=policy, sim_seed=42, end_time=3600)
+        if trace:
+            print(f"\n{policy.__name__} with {count} elevator(s)")
+        sim = Simulation(num_floors=10, num_elevators=count,
+                         arrival_lambdas=[1/60] + [1/300] * 9,
+                         destination_dist=[5, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+                         controller_type=policy, sim_seed=42, end_time=150, verbose=trace)
         sim.run()
         print(f"\n{count} elevator(s): {len(sim.passengers)} passengers completed")
         if sim.passengers:
