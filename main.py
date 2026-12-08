@@ -2,6 +2,8 @@ import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
 from collections import deque
+from abc import ABC, abstractmethod
+import heapq 
 
 # Initialization
 CAPACITY = 15
@@ -36,13 +38,16 @@ IDLE, MOVING, DWELL = 0, 1, 2
 
 class Elevator:
 
-    def __init__(self, start_floor):
+    def __init__(self, start_floor, id):
+        self.id = id
         self.floor = start_floor
         self.capacity = CAPACITY
         self.direction = 0   # 0 = not moving, 1 = UP, -1 = DOWN
         self.status = IDLE    # 0 = idle, 1 = moving, 2 = loading/unloading
         self.passengers = []
         self.next_floor = None   #the floor the elevator is currently going to
+        self.busy_since = None
+        self.busy_time = 0
 
     @property
     def at_capacity(self):
@@ -51,6 +56,12 @@ class Elevator:
     @property
     def car_calls(self):
         return {p.destination for p in self.passengers}
+
+    def step(self):
+        self.floor += self.direction
+        self.floors_moved += 1
+        if self.is_empty:
+            self.empty_floors_moved += 1
 
     def board(self, passenger_queue, time):
         boarded = []
@@ -69,6 +80,16 @@ class Elevator:
             d.termination_time = time
         return departed
 
+    def set_status(self, new_status, time):
+        if self.status == IDLE and new_status != IDLE:
+            self.busy_since = time
+
+        elif self.status != IDLE and new_status == IDLE:
+            self.busy_time += time - self.busy_since
+            self.busy_since = None
+
+        self.status = new_status
+
 class Floor:
 
     def __init__(self, number):
@@ -82,30 +103,6 @@ class Floor:
         self.queues[passenger.direction].append(passenger)
 
 
-class SimpleElevatorController:
-    
-    def __init__(self,floors,elevators):
-        self.floors = floors
-        self.elevators = elevators
-
-    def arrived_at_floor
-
-    def leaving_floor
-
-    def idle
-
-    def floor_call(self, floor):
-        for elevator in elevators:
-            direction = floor - elevator.floor 
-
-            
-
-
-
-class TwoElevatorController:
-    def __init__(self,floors,elevators):
-            self.floors = floors
-            self.elevators = elevators
 
 
 class Simulation:
@@ -118,6 +115,11 @@ class Simulation:
         self.floors = [Floor(i) for i in range(num_floors)]
         self.destination_dist = destination_dist
         self.arrival_lambdas = arrival_lambdas
+
+
+        self.events = []
+        self.event_id = 0
+
         
         # set up arrival times and destinations for each arrival
         self.arrivals_by_floor = []
@@ -133,7 +135,7 @@ class Simulation:
         for i in range(num_elevators):
             self.elevator_set.append(Elevator(0))
             
-
+    #Passenger arrival and destination generation
     def generate_arrival(self, lam, end_time, seed):
         rng = np.random.default_rng(seed=seed)
         interarrivals = []
@@ -166,29 +168,104 @@ class Simulation:
         return distribution
 
     def floor_arrival(self, floor, passenger):
-            floor.queues[passenger.direction].add(passenger)
-                
+        floor.add(passenger)
+
+        for elevator in self.elevator_list:
+            if elevator.status == IDLE:
+                self.apply_action(elevator)
+        
+    def apply_action(self, elevator):
+        action, direction = self.controller.choose_action(elevator)
+
+        if action == "MOVE":
+            self.move_elevator(elevator, direction)
+        elif action == "OPEN":
+            floor = self.floors[elevator.floor]
+            self.doors_open(floor, elevator, direction)
+        elif action == "WAIT":
+            elevator.direction = 0
+        else:
+            raise ValueError(f"Unknown elevator action: {action}")
+        
+    #Elevator movement and door operations
+    def move_elevator(self, elevator, direction):
+            elevator.direction = direction
+            elevator.status = MOVING
+            elevator.next_floor = elevator.floor + direction
     
-    def doors_open(self, floor,elevator):
+            travel_time = TRAVEL_PER_FLOOR
+            self.schedule_event(
+                self.time + travel_time, self.elevator_arrival, elevator
+            )
 
-        for p in elevator.passengers:
-            if p.destination == floor.number:
-                p.termination_time = self.time
-                elevator.passengers.remove(p)
+    def elevator_arrival(self, elevator):
+        elevator.floor = elevator.next_floor
+        elevator.next_floor = None
+        elevator.set_status(IDLE, self.time)
+        self.apply_action(elevator)
 
-        for p in floor.queues[elevator.direction]:
-            if not elevator.at_capacity:
-                p.board_time = self.time
-                elevator.passengers.append(p)
-                floor.queues[elevator.direction].remove(p)
-            else:
-                break
+    def doors_open(self, floor, elevator, direction):
+        elevator.status = DWELL
+        elevator.direction = direction
+
+        elevator.depart(self.time)
+        elevator.board(floor.queues[direction], self.time)
+
+        self.schedule_event(
+            self.time + self.dwell_time, self.doors_close, elevator
+        )
+
+    def doors_close(self, elevator):
+        if elevator.passengers:
+            self.move_elevator(elevator, elevator.direction)
+        else:
+            elevator.status = IDLE  
+            self.apply_action(elevator)
+
+    # Helper Functions for simulation class
+    def schedule_event(self, time, function, *args):
+            event = (time, self.event_id, function, args)
+            heapq.heappush(self.events, event)
+            self.event_id += 1
+
+
+        
+    
+
+
+
+class Controller(ABC):
+    def __init__(self, floors, elevators):
+        self.floors = floors
+        self.elevators = elevators
+
+    @abstractmethod
+    def choose_action(self, elevator):
+        """Return ('MOVE', direction), ('OPEN', direction), or ('WAIT', 0)."""
+        pass
+
+
+class SimpleElevatorController(Controller):
+    
+    def init__(self,floors,elevators):
+        self.floors = floors
+        self.elevators = elevators
+
+    def chose_action(self,elevator):
+
             
-    def doors_close(self, floor):
-            
-    
-    def floor_reached(self, elevator):
-    
 
 
 
+class TwoElevatorController(Controller):
+    def __init__(self,floors,elevators):
+            self.floors = floors
+            self.elevators = elevators
+
+
+
+
+decision times:
+ -- elevator arrives at floor
+ -- doors finish opening 
+ -- doors finish closing
