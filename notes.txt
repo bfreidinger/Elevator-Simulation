@@ -1,0 +1,14 @@
+NOTES:
+
+What I changed in elevator_simulation.py:
+- the big confusing methods in the Controllers I broke into a few helper function so hopefully they're more readable
+- both the controllers already worked for n elevators as written, so i just renamed to what they actually do: the first one sends the lowest index elevator that is available to a call, the second sends the closest available (it only overrides one method which is very nice now)
+- i changed some of the method names to be in my opinion clearer (for example apply_action is now instruct_car)
+
+
+Things that would be good to change:
+- put all policies in their own .py file and then import where needed
+- make a new main.py that import everything needed, then runs, graphs, compares, etc.
+
+List of Assumptions:
+- The controller should NOT have access to the number of people in queues, only if the button is pressed
