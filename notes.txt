@@ -1,5 +1,13 @@
 NOTES:
 
+TO-DO 12/8 1 pm:
+ - make main.py more readable/human made
+ - fix zoning controller to work for arbitrary floors/elevators
+ - implement realistic policy (LOOK)
+ - confidence interval function (half width reasoning)
+ - start report
+
+
 What I changed in elevator_simulation.py:
 - the big confusing methods in the Controllers I broke into a few helper function so hopefully they're more readable
 - both the controllers already worked for n elevators as written, so i just renamed to what they actually do:

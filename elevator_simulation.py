@@ -3,6 +3,7 @@ from abc import ABC, abstractmethod
 from collections import deque
 
 import numpy as np
+import math
 
 #importing constants
 from constants import DIRECTION_NAME, DWELL, IDLE, MOVING
@@ -34,6 +35,7 @@ class Passenger:
         # known only when the relevant door-opening events occur.
         self.board_time = None
         self.termination_time = None
+        self.car_id = None
 
     @property
     def wait_time(self):
@@ -57,8 +59,7 @@ class Elevator:
         self.direction = 0
         self.status = IDLE
         self.passengers = []
-        # During travel, floor is the last floor reached and next_floor is the
-        # adjacent floor the car will reach at the end of this travel interval.
+        # During travel, floor is the last floor reached and next_floor is the adjacent floor the car will reach at the end of this travel interval.
         self.next_floor = None
         self.busy_since = None
         self.busy_time = 0
@@ -89,6 +90,7 @@ class Elevator:
         while passenger_queue and not self.at_capacity:
             passenger = passenger_queue.popleft()
             passenger.board_time = time
+            passenger.car_id = self.id
             self.passengers.append(passenger)
             boarded.append(passenger)
 
@@ -133,26 +135,22 @@ class Floor:
 # Simulation owns the clock and the event calendar. Each event changes
 # the state at one instant and can schedule work that finishes later.
 class Simulation:
-    def __init__(self, num_floors, num_elevators, arrival_lambdas, destination_dist,
-                 controller_type, sim_seed, end_time, dwell_time=DWELL_TIME, opening_time=1, verbose=False):
-        if num_floors < 2 or num_elevators < 1:
-            raise ValueError("Provide at least two floors and one elevator.")
-        self.arrival_lambdas = np.asarray(arrival_lambdas, dtype=float)
+    def __init__(self, num_floors, num_elevators, arrival_schedule, destination_dist,
+                 controller_type, sim_seed, end_time, dwell_time=DWELL_TIME, opening_time=1,
+                 verbose=False, start_floors=None):
+        if start_floors is None:
+            start_floors = [0] * num_elevators
+        # Split the schedule into a vector of start times and a (segments x floors) matrix of rates.
+        self.schedule_starts = np.array([start for start, _ in arrival_schedule], dtype=float)
+        self.schedule_rates = np.array([rates for _, rates in arrival_schedule], dtype=float)
         self.destination_dist = np.asarray(destination_dist, dtype=float)
-        for values in (self.arrival_lambdas, self.destination_dist):
-            if (values.shape != (num_floors,) or not np.isfinite(values).all()
-                    or (values < 0).any()):
-                raise ValueError("Provide one finite, nonnegative value per floor.")
-        times = (end_time, opening_time, dwell_time)
-        if any(not np.isfinite(t) or t < 0 for t in times):
-            raise ValueError("Times must be finite and nonnegative.")
         self.time = 0
         self.seed = sim_seed
         self.end_time = end_time
         self.opening_time = opening_time
         self.dwell_time = dwell_time  # time from fully open until fully closed
         self.floors = [Floor(i) for i in range(num_floors)]
-        self.elevator_list = [Elevator(0, i) for i in range(num_elevators)]
+        self.elevator_list = [Elevator(floor, i) for i, floor in enumerate(start_floors)]
         self.controller = controller_type(self.floors, self.elevator_list)
         self.verbose = verbose
         if verbose:
@@ -164,9 +162,10 @@ class Simulation:
         self.destinations_by_floor = []
         # Generate demand before dispatch begins. Reusing the seed and inputs
         # gives both policies identical arrival times and destinations.
-        for i, rate in enumerate(self.arrival_lambdas):
+        for i in range(num_floors):
             seed = sim_seed + 1000 * i
-            times = self.generate_arrival(rate, end_time, seed)
+            floor_schedule = list(zip(self.schedule_starts, self.schedule_rates[:, i]))
+            times = self.generate_arrival(floor_schedule, end_time, seed)
             self.arrivals_by_floor.append(times)
             # Use a separate random stream for destinations on this floor.
             destinations = self.generate_destinations(i, seed + 500)
@@ -177,17 +176,25 @@ class Simulation:
                 self.schedule_event(time, self.floor_arrival, self.floors[i], passenger)
 
     @staticmethod
-    def generate_arrival(lam, end_time, seed):
+    def generate_arrival(schedule, end_time, seed):
+        """schedule: sorted list of (start_time, rate) for one floor, starting at 0."""
         times = []
-        if lam == 0:
-            return times
         rng = np.random.default_rng(seed)
-        # A Poisson arrival rate of lam passengers per second gives a mean gap
-        # of 1 / lam seconds. Accumulate gaps to get calendar times.
-        time = rng.exponential(1 / lam)
-        while time < end_time:
-            times.append(time)
-            time += rng.exponential(1 / lam)
+        starts = [start for start, _ in schedule]
+        rates = [rate for _, rate in schedule]
+        time, i = 0.0, 0
+        while True:
+            segment_end = starts[i + 1] if i + 1 < len(starts) else math.inf
+            gap = rng.exponential(1 / rates[i]) if rates[i] > 0 else math.inf
+            if time + gap < segment_end:      # arrival lands inside this segment
+                time += gap
+                if time >= end_time:
+                    break
+                times.append(time)
+            elif segment_end >= end_time:     # no more segments before the end
+                break
+            else:                             # discard the draw, restart at the breakpoint
+                time, i = segment_end, i + 1
         return times
 
     @staticmethod
@@ -201,7 +208,7 @@ class Simulation:
         return weights / weights.sum()
 
     def generate_destinations(self, floor, seed):
-        if self.arrival_lambdas[floor] == 0:
+        if not self.arrivals_by_floor[floor]:
             return []
         probabilities = self.rescale_dist(floor, self.destination_dist)
         rng = np.random.default_rng(seed)
