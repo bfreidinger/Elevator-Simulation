@@ -19,7 +19,7 @@ from plots import make_plots
 
 
 # Add a controller class here to include it in every scenario.
-POLICIES = [SimpleElevatorController, NearestCarController,ZonedElevatorController]
+POLICIES = [SimpleElevatorController, NearestCarController, ZonedElevatorController]
 
 # Rates are passengers per second on each floor. Floor 0 is the ground floor.
 SCENARIOS = {
@@ -121,8 +121,6 @@ def run_experiments(scenarios, controller_types, repetitions, base_seed, output_
     policies = [controller_type.__name__ for controller_type in controller_types]
     if not scenarios or not policies:
         raise ValueError("Provide at least one scenario and one policy.")
-    if len(set(policies)) != len(policies):
-        raise ValueError("Policy class names must be unique.")
     if repetitions < 1 or base_seed < 0:
         raise ValueError("Provide at least one repetition and a nonnegative seed.")
 
