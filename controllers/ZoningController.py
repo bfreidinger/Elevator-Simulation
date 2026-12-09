@@ -1,54 +1,82 @@
-"""Two elevators with fixed pickup zones and unrestricted drop-offs."""
+from .SimpleElevatorController import SimpleElevatorController
+
+from constants import DIRECTION_NAME
 
 
-class ZonedElevatorController:
-    """Car 0 covers the lower floors (including the lobby); car 1 covers the rest."""
+class ZonedElevatorController(SimpleElevatorController):
+    """Fixed pickup zones with unrestricted drop-offs.
+
+    Empty cars reconsider the oldest uncovered call in their zone.
+    Loaded cars use Simple's logic, but optional pickups must be in-zone.
+
+    Lower zones receive any extra floors. If elevators outnumber floors,
+    multiple cars share a zone.
+    """
 
     def __init__(self, floors, elevators):
-        if len(elevators) != 2 or len(floors) < 2:
-            raise ValueError("Zoning requires exactly two elevators and at least two floors.")
-        self.floors = floors
-        self.lower_car, self.upper_car = sorted(elevators, key=lambda car: car.id)
-        # With an odd floor count, the lower zone gets the extra floor.
-        self.split_floor = (len(floors) + 1) // 2
-        self.trace = None
+        if not elevators or len(floors) < 2:
+            raise ValueError(
+                "Zoning requires at least one elevator and two floors."
+            )
+
+        # Reuse initialization of floors, elevators, trace and assignments.
+        super().__init__(
+            floors, sorted(elevators, key=lambda car: car.id)
+        )
+
+        num_zones = min(len(floors), len(elevators))
+        floors_per_zone, extra_floors = divmod(len(floors), num_zones)
+
+        zones = []
+        start = 0
+
+        for index in range(num_zones):
+            size = floors_per_zone + (1 if index < extra_floors else 0)
+            stop = start + size
+            zones.append((start, stop))
+            start = stop
+
+        self.zones = {
+            car: zones[index % num_zones]
+            for index, car in enumerate(self.elevators)
+        }
 
     def in_zone(self, car, number):
-        if car is self.lower_car:
-            return number < self.split_floor
-        return number >= self.split_floor
+        start, stop = self.zones[car]
+        return start <= number < stop
 
-    def next_action(self, elevator):
-        floor = self.floors[elevator.floor]
+    # -------------- Decisions -----------------
 
-        if elevator.passengers:
-            # Always deliver riders, even across the zone boundary. Opening
-            # also boards the same-direction queue under the simulation's rules.
-            direction = elevator.direction
-            if floor.number in elevator.car_calls:
-                return "OPEN", direction
+    def loaded_car_action(self, elevator):
+        # Inside the zone, reuse Simple's normal stop decisions.
+        # Outside the zone, allow stops only for passenger destinations.
+        if (self.in_zone(elevator, elevator.floor)
+                or elevator.floor in elevator.car_calls):
+            return super().loaded_car_action(elevator)
 
-            # Optional stops along the way are limited to the car's own zone.
-            if (self.in_zone(elevator, floor.number) and not elevator.at_capacity
-                    and floor.has_call(direction)):
-                return "OPEN", direction
-            return "MOVE", direction
+        return "MOVE", elevator.direction
 
-        # For an empty car, pick the oldest directional queue in its zone.
-        # Recheck at each floor in case another car cleared it during a drop-off.
-        calls = []
-        for pickup in self.floors:
-            if self.in_zone(elevator, pickup.number):
-                for direction, queue in pickup.queues.items():
-                    if queue:
-                        calls.append((queue[0].arrival_time, pickup.number, direction))
+    def empty_car_action(self, elevator):
+        # Reuse the oldest-first list, then keep only in-zone calls.
+        calls = [
+            (arrival, number, direction)
+            for arrival, number, direction in self.uncovered_calls()
+            if self.in_zone(elevator, number)
+        ]
+
         if not calls:
             return "WAIT", 0
 
-        _, number, direction = min(calls)
+        _, number, direction = calls[0]
+
         if self.trace:
-            self.trace(f"ZONE car {elevator.id} targets floor {number} "
-                       f"({'up' if direction == 1 else 'down'}), oldest call in its zone")
-        if number == floor.number:
+            self.trace(
+                f"ZONE car {elevator.id} targets floor {number} "
+                f"{DIRECTION_NAME[direction]}, "
+                f"oldest uncovered call in its zone"
+            )
+
+        if number == elevator.floor:
             return "OPEN", direction
-        return "MOVE", 1 if number > floor.number else -1
+
+        return "MOVE", 1 if number > elevator.floor else -1

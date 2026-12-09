@@ -13,13 +13,15 @@ from scipy.stats import t
 from controllers.NearestCarController import NearestCarController
 from controllers.SimpleElevatorController import SimpleElevatorController
 from controllers.ZoningController import ZonedElevatorController
+from controllers.LOOKElevatorController import LOOKElevatorController
+
 from elevator_simulation import CAPACITY, DWELL_TIME, TRAVEL_PER_FLOOR, Simulation
 
 from plots import make_plots
 
 
 # Add a controller class here to include it in every scenario.
-POLICIES = [SimpleElevatorController, NearestCarController, ZonedElevatorController]
+POLICIES = [SimpleElevatorController, NearestCarController, ZonedElevatorController, LOOKElevatorController]
 
 # Rates are passengers per second on each floor. Floor 0 is the ground floor.
 SCENARIOS = {
