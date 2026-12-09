@@ -19,24 +19,24 @@ from analysis import compute_confidence_intervals, add_t_interval , build_compar
 
 POLICIES = [
     NearestCarController,
-    SimpleElevatorController,
-    # LOOKElevatorController,
+    # SimpleElevatorController,
+    LOOKElevatorController,
 ]
 
 # Arrival rates are passengers per second. Floor 0 is the ground floor.
 SCENARIOS = {
-    "baseline": dict(
-        num_floors=10,
-        num_elevators=2,
-        start_floors=[0, 0],
-        arrival_schedule=[
-            (0, [1/60] + [1/300] * 9),
-        ],
-        destination_dist=[10] + [1] * 9,
-        end_time=36000,
-        dwell_time=DWELL_TIME,
-        opening_time=1,
-    ),
+    # "baseline": dict(
+    #     num_floors=10,
+    #     num_elevators=2,
+    #     start_floors=[0, 0],
+    #     arrival_schedule=[
+    #         (0, [1/60] + [1/300] * 9),
+    #     ],
+    #     destination_dist=[9] + [1] * 9,
+    #     end_time=36000,
+    #     dwell_time=DWELL_TIME,
+    #     opening_time=1,
+    # ),
 
     # "rush_hour": dict(
     #     num_floors=10,
@@ -55,22 +55,22 @@ SCENARIOS = {
     #     end_time=36000,
     # ),
 
-    # "big_building_12e": dict(
-    #     num_floors=30,
-    #     num_elevators=12,
-    #     start_floors=[0] * 8 + [7, 14, 21, 28],
-    #     arrival_schedule=[
-    #         (0,     [1/30] + [1/300] * 29),   # 8:00: quiet morning
-    #         (1800,  [1/5] + [1/300] * 29),    # 8:30: morning rush
-    #         (4500,  [1/30] + [1/300] * 29),   # 9:15: quiet again
-    #         (12600, [1/15] + [1/200] * 29),   # 11:30: lunch starts
-    #         (16200, [1/30] + [1/300] * 29),   # 12:30: lunch ends
-    #         (28800, [1/50] + [1/150] * 29),  # 4:00: afternoon rush
-    #         (34200, [1/50] + [1/300] * 29),  # 5:30: traffic slows
-    #     ],
-    #     destination_dist=[30] + [1] * 29,
-    #     end_time=36000,
-    # ),
+    "big_building_8e": dict(
+        num_floors=30,
+        num_elevators=8,
+        start_floors=[0] * 4 + [7, 14, 21, 28],
+        arrival_schedule=[
+            (0,     [1/30] + [1/300] * 29),   # 8:00: quiet morning
+            (1800,  [1/5] + [1/300] * 29),    # 8:30: morning rush
+            (4500,  [1/30] + [1/300] * 29),   # 9:15: quiet again
+            (12600, [1/15] + [1/200] * 29),   # 11:30: lunch starts
+            (16200, [1/30] + [1/300] * 29),   # 12:30: lunch ends
+            (28800, [1/50] + [1/150] * 29),  # 4:00: afternoon rush
+            (34200, [1/50] + [1/300] * 29),  # 5:30: traffic slows
+        ],
+        destination_dist=[30] + [1] * 29,
+        end_time=36000,
+    ),
 
     # "big_building_14e": dict(
     #         num_floors=30,
@@ -266,7 +266,7 @@ if __name__ == "__main__":
     runs, elevators, passengers, comparisons = run_experiments(
         SCENARIOS,
         POLICIES,
-        repetitions=30,
+        repetitions=50,
         base_seed=42,
     )
         # Calculate percentage waiting over one minute
