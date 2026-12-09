@@ -72,22 +72,22 @@ SCENARIOS = {
         end_time=36000,
     ),
 
-    # "big_building_14e": dict(
-    #         num_floors=30,
-    #         num_elevators=14,
-    #         start_floors=[0] * 10 + [7, 14, 21, 28],
-    #         arrival_schedule=[
-    #             (0,     [1/30] + [1/300] * 29),   # 8:00: quiet morning
-    #             (1800,  [1/5] + [1/300] * 29),    # 8:30: morning rush
-    #             (4500,  [1/30] + [1/300] * 29),   # 9:15: quiet again
-    #             (12600, [1/15] + [1/200] * 29),   # 11:30: lunch starts
-    #             (16200, [1/30] + [1/300] * 29),   # 12:30: lunch ends
-    #             (28800, [1/50] + [1/150] * 29),  # 4:00: afternoon rush
-    #             (34200, [1/50] + [1/300] * 29),  # 5:30: traffic slows
-    #         ],
-    #         destination_dist=[30] + [1] * 29,
-    #         end_time=36000,
-    #     ),
+    "big_building_10e": dict(
+            num_floors=30,
+            num_elevators=10,
+            start_floors=[0] * 10 + [7, 14, 21, 28],
+            arrival_schedule=[
+                (0,     [1/30] + [1/300] * 29),   # 8:00: quiet morning
+                (1800,  [1/5] + [1/300] * 29),    # 8:30: morning rush
+                (4500,  [1/30] + [1/300] * 29),   # 9:15: quiet again
+                (12600, [1/15] + [1/200] * 29),   # 11:30: lunch starts
+                (16200, [1/30] + [1/300] * 29),   # 12:30: lunch ends
+                (28800, [1/50] + [1/150] * 29),  # 4:00: afternoon rush
+                (34200, [1/50] + [1/300] * 29),  # 5:30: traffic slows
+            ],
+            destination_dist=[30] + [1] * 29,
+            end_time=36000,
+        ),
 }
 
 COMPARISON_METRICS = [
@@ -266,7 +266,7 @@ if __name__ == "__main__":
     runs, elevators, passengers, comparisons = run_experiments(
         SCENARIOS,
         POLICIES,
-        repetitions=50,
+        repetitions=30,
         base_seed=42,
     )
         # Calculate percentage waiting over one minute
@@ -297,11 +297,11 @@ if __name__ == "__main__":
     plt.show()
 
     
-    # waits = policy_cis[policy_cis.metric == "mean_wait"]
-    # plt.errorbar(waits["mean"], waits["scenario"], xerr=waits["half_width"], fmt="o", capsize=6)
-    # plt.xlabel("Mean wait (s)")
-    # plt.title("Nearest Car • 95% CI for mean wait")
-    # plt.show()
+    waits = policy_cis[policy_cis.metric == "mean_wait"]
+    plt.errorbar(waits["mean"], waits["scenario"], xerr=waits["half_width"], fmt="o", capsize=6)
+    plt.xlabel("Mean wait (s)")
+    plt.title("Nearest Car • 95% CI for mean wait")
+    plt.show()
 
 
 

@@ -136,7 +136,7 @@ class Floor:
 # the state at one instant and can schedule work that finishes later.
 class Simulation:
     def __init__(self, num_floors, num_elevators, arrival_schedule, destination_dist,
-                 controller_type, sim_seed, end_time, dwell_time=DWELL_TIME, opening_time=1,
+                 controller_type, sim_seed, end_time, dwell_time=DWELL_TIME, opening_time=1,travel_per_floor=TRAVEL_PER_FLOOR,
                  verbose=False, start_floors=None):
         if start_floors is None:
             start_floors = [0] * num_elevators
@@ -145,6 +145,7 @@ class Simulation:
         self.schedule_rates = np.array([rates for _, rates in arrival_schedule], dtype=float)
         self.destination_dist = np.asarray(destination_dist, dtype=float)
         self.time = 0
+        self.travel_per_floor = travel_per_floor
         self.seed = sim_seed
         self.end_time = end_time
         self.opening_time = opening_time
@@ -284,10 +285,10 @@ class Simulation:
         elevator.direction = direction
         if self.verbose:
             self.trace(f"MOVE car {elevator.id}: floor {elevator.floor} to {next_floor}, "
-                       f"arrival due at {self.time + TRAVEL_PER_FLOOR:.3f} s")
+                       f"arrival due at {self.time + self.travel_per_floor:.3f} s")
         elevator.next_floor = next_floor
         elevator.update_status(MOVING, self.time)
-        self.schedule_event(self.time + TRAVEL_PER_FLOOR, self.elevator_arrival, elevator)
+        self.schedule_event(self.time + self.travel_per_floor, self.elevator_arrival, elevator)
 
     def elevator_arrival(self, elevator):
         # Finish the trip before asking for a decision at this floor. If the car
