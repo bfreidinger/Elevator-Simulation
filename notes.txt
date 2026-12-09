@@ -2,8 +2,10 @@ NOTES:
 
 TO-DO 12/8 11 pm for Holt tomorrow morning:
  - check that the number of arrivals per floor matches each distribution and that the destination distributions are generating as expected
+            - generating as expected , need to increase replication number tho
  - add some screenshots of the trace where we track which events occur when to the report to justify correctness
  - add performance metric that is probability that a customer waits at least a minute
+      - if we add this then replication amount needed shoots up drastically
  - Run the three comparisons:
       - nearest car vs LOOK
       - nearest car with 2.5 seconds per floor traveled vs 2 seconds per floor

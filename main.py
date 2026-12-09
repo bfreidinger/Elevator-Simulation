@@ -1,11 +1,11 @@
 from collections import Counter
-from itertools import combinations
+
 
 import numpy as np
 import pandas as pd
 from scipy import stats
 import matplotlib.pyplot as plt
-from plots import plot_ci, plot_over_time
+from plots import plot_ci, plot_over_time , plot_convergence
 
 from controllers.NearestCarController import NearestCarController
 from controllers.SimpleElevatorController import SimpleElevatorController
@@ -15,26 +15,28 @@ from controllers.ModesController import ModesController
 
 from elevator_simulation import DWELL_TIME, Simulation
 
+from analysis import compute_confidence_intervals, add_t_interval , build_comparisons
 
 POLICIES = [
     NearestCarController,
+    SimpleElevatorController,
     # LOOKElevatorController,
 ]
 
 # Arrival rates are passengers per second. Floor 0 is the ground floor.
 SCENARIOS = {
-    # "baseline": dict(
-    #     num_floors=10,
-    #     num_elevators=2,
-    #     start_floors=[0, 0],
-    #     arrival_schedule=[
-    #         (0, [1/60] + [1/300] * 9),
-    #     ],
-    #     destination_dist=[10] + [1] * 9,
-    #     end_time=36000,
-    #     dwell_time=DWELL_TIME,
-    #     opening_time=1,
-    # ),
+    "baseline": dict(
+        num_floors=10,
+        num_elevators=2,
+        start_floors=[0, 0],
+        arrival_schedule=[
+            (0, [1/60] + [1/300] * 9),
+        ],
+        destination_dist=[10] + [1] * 9,
+        end_time=36000,
+        dwell_time=DWELL_TIME,
+        opening_time=1,
+    ),
 
     # "rush_hour": dict(
     #     num_floors=10,
@@ -53,39 +55,39 @@ SCENARIOS = {
     #     end_time=36000,
     # ),
 
-    "big_building_12e": dict(
-        num_floors=30,
-        num_elevators=12,
-        start_floors=[0] * 8 + [7, 14, 21, 28],
-        arrival_schedule=[
-            (0,     [1/30] + [1/300] * 29),   # 8:00: quiet morning
-            (1800,  [1/5] + [1/300] * 29),    # 8:30: morning rush
-            (4500,  [1/30] + [1/300] * 29),   # 9:15: quiet again
-            (12600, [1/15] + [1/200] * 29),   # 11:30: lunch starts
-            (16200, [1/30] + [1/300] * 29),   # 12:30: lunch ends
-            (28800, [1/50] + [1/150] * 29),  # 4:00: afternoon rush
-            (34200, [1/50] + [1/300] * 29),  # 5:30: traffic slows
-        ],
-        destination_dist=[30] + [1] * 29,
-        end_time=36000,
-    ),
+    # "big_building_12e": dict(
+    #     num_floors=30,
+    #     num_elevators=12,
+    #     start_floors=[0] * 8 + [7, 14, 21, 28],
+    #     arrival_schedule=[
+    #         (0,     [1/30] + [1/300] * 29),   # 8:00: quiet morning
+    #         (1800,  [1/5] + [1/300] * 29),    # 8:30: morning rush
+    #         (4500,  [1/30] + [1/300] * 29),   # 9:15: quiet again
+    #         (12600, [1/15] + [1/200] * 29),   # 11:30: lunch starts
+    #         (16200, [1/30] + [1/300] * 29),   # 12:30: lunch ends
+    #         (28800, [1/50] + [1/150] * 29),  # 4:00: afternoon rush
+    #         (34200, [1/50] + [1/300] * 29),  # 5:30: traffic slows
+    #     ],
+    #     destination_dist=[30] + [1] * 29,
+    #     end_time=36000,
+    # ),
 
-    "big_building_14e": dict(
-            num_floors=30,
-            num_elevators=14,
-            start_floors=[0] * 10 + [7, 14, 21, 28],
-            arrival_schedule=[
-                (0,     [1/30] + [1/300] * 29),   # 8:00: quiet morning
-                (1800,  [1/5] + [1/300] * 29),    # 8:30: morning rush
-                (4500,  [1/30] + [1/300] * 29),   # 9:15: quiet again
-                (12600, [1/15] + [1/200] * 29),   # 11:30: lunch starts
-                (16200, [1/30] + [1/300] * 29),   # 12:30: lunch ends
-                (28800, [1/50] + [1/150] * 29),  # 4:00: afternoon rush
-                (34200, [1/50] + [1/300] * 29),  # 5:30: traffic slows
-            ],
-            destination_dist=[30] + [1] * 29,
-            end_time=36000,
-        ),
+    # "big_building_14e": dict(
+    #         num_floors=30,
+    #         num_elevators=14,
+    #         start_floors=[0] * 10 + [7, 14, 21, 28],
+    #         arrival_schedule=[
+    #             (0,     [1/30] + [1/300] * 29),   # 8:00: quiet morning
+    #             (1800,  [1/5] + [1/300] * 29),    # 8:30: morning rush
+    #             (4500,  [1/30] + [1/300] * 29),   # 9:15: quiet again
+    #             (12600, [1/15] + [1/200] * 29),   # 11:30: lunch starts
+    #             (16200, [1/30] + [1/300] * 29),   # 12:30: lunch ends
+    #             (28800, [1/50] + [1/150] * 29),  # 4:00: afternoon rush
+    #             (34200, [1/50] + [1/300] * 29),  # 5:30: traffic slows
+    #         ],
+    #         destination_dist=[30] + [1] * 29,
+    #         end_time=36000,
+    #     ),
 }
 
 COMPARISON_METRICS = [
@@ -178,99 +180,8 @@ def record_run(
     })
 
 
-def build_comparisons(runs):
-    comparison_rows = []
-
-    for scenario, scenario_runs in runs.groupby("scenario", sort=False):
-        policies = scenario_runs["policy"].unique()
-
-        for policy_a, policy_b in combinations(policies, 2):
-            # Match runs by seed so each pair uses the same demand.
-            a = scenario_runs[
-                scenario_runs["policy"] == policy_a
-            ].set_index("sim_seed")
-
-            b = scenario_runs[
-                scenario_runs["policy"] == policy_b
-            ].set_index("sim_seed")
-
-            for metric in COMPARISON_METRICS:
-                differences = (b[metric] - a[metric]).dropna()
-
-                comparison_rows.append({
-                    "scenario": scenario,
-                    "policy_a": policy_a,
-                    "policy_b": policy_b,
-                    "metric": metric,
-                    "matched_runs": len(differences),
-                    "mean_difference_b_minus_a": differences.mean(),
-                    "std_difference": differences.std(),
-                })
-
-    return pd.DataFrame(
-        comparison_rows,
-        columns=[
-            "scenario",
-            "policy_a",
-            "policy_b",
-            "metric",
-            "matched_runs",
-            "mean_difference_b_minus_a",
-            "std_difference",
-        ],
-    )
-
-def add_t_interval(df, mean_col, std_col, n_col, confidence):
-    """Add a t-interval (half_width, ci_lower, ci_upper) around mean_col."""
-    n = df[n_col]
-    t_crit = stats.t.ppf((1 + confidence) / 2, df=n - 1)
-    half_width = t_crit * df[std_col] / np.sqrt(n)
-    half_width = half_width.where(n >= 2)  # no interval from a single run
-
-    return df.assign(
-        half_width=half_width,
-        ci_lower=df[mean_col] - half_width,
-        ci_upper=df[mean_col] + half_width,
-    )
 
 
-def compute_confidence_intervals(runs, comparisons, confidence=0.95):
-    """Return (policy_cis, difference_cis) at the given confidence level."""
-    if not 0 < confidence < 1:
-        raise ValueError("confidence must be between 0 and 1")
-
-    # One row per (scenario, policy, metric, run), so groupby gives the
-    # mean/std/count across replications.
-    long_runs = runs.melt(
-        id_vars=["scenario", "policy"],
-        value_vars=COMPARISON_METRICS,
-        var_name="metric",
-    )
-
-    policy_cis = (
-        long_runs
-        .groupby(["scenario", "policy", "metric"], sort=False)["value"]
-        .agg(mean="mean", std="std", n="count")
-        .reset_index()
-    )
-    policy_cis = add_t_interval(policy_cis, "mean", "std", "n", confidence)
-    policy_cis["confidence"] = confidence
-
-    # Paired-t intervals: comparisons already holds the mean, std, and
-    # count of the seed-matched differences.
-    difference_cis = add_t_interval(
-        comparisons,
-        "mean_difference_b_minus_a",
-        "std_difference",
-        "matched_runs",
-        confidence,
-    )
-    difference_cis["excludes_zero"] = (
-        (difference_cis["ci_lower"] > 0) | (difference_cis["ci_upper"] < 0)
-    )
-    difference_cis["confidence"] = confidence
-
-    return policy_cis, difference_cis
 
 
 def run_experiments(
@@ -347,28 +258,113 @@ def run_experiments(
         ],
     )
 
-    comparisons = build_comparisons(runs)
+    comparisons = build_comparisons(COMPARISON_METRICS ,runs)
 
     return runs, elevators, passengers, comparisons
-
 
 if __name__ == "__main__":
     runs, elevators, passengers, comparisons = run_experiments(
         SCENARIOS,
-        [NearestCarController],
+        POLICIES,
         repetitions=30,
         base_seed=42,
     )
-
-    policy_cis, difference_cis = compute_confidence_intervals(
-    runs, comparisons, confidence=0.95
+        # Calculate percentage waiting over one minute
+    long_waits = (
+        (passengers["wait_time"] > 60)
+        .groupby(passengers["run_id"])
+        .mean() * 100
     )
 
-    
-    waits = policy_cis[policy_cis.metric == "mean_wait"]
-    plt.errorbar(waits["mean"], waits["scenario"], xerr=waits["half_width"], fmt="o", capsize=6)
-    plt.xlabel("Mean wait (s)")
-    plt.title("Nearest Car • 95% CI for mean wait")
+    runs["pct_wait_over_60s"] = runs["run_id"].map(long_waits)
+
+    # Add metric after simulation
+    metrics = COMPARISON_METRICS + ["pct_wait_over_60s"]
+
+    # Rebuild comparisons with additional metric
+    comparisons = build_comparisons(metrics, runs)
+
+    # Compute confidence intervals
+    policy_cis, difference_cis = compute_confidence_intervals(
+        metrics, runs, comparisons, confidence=0.95
+    )
+
+    # Plot convergence
+    fig = plot_convergence(
+        runs, metrics, confidence=0.95, target=5
+    )
+
     plt.show()
 
+    
+    # waits = policy_cis[policy_cis.metric == "mean_wait"]
+    # plt.errorbar(waits["mean"], waits["scenario"], xerr=waits["half_width"], fmt="o", capsize=6)
+    # plt.xlabel("Mean wait (s)")
+    # plt.title("Nearest Car • 95% CI for mean wait")
+    # plt.show()
+
+
+
+    # Verify passenger arrival distributions
+    arrivals = passengers.merge(
+        runs[["run_id", "scenario", "policy", "sim_seed"]],
+        on="run_id"
+    )
+
+    for scenario, settings in SCENARIOS.items():
+
+        print(f"\nArrival Distribution: {scenario}")
+
+        data = arrivals[arrivals["scenario"] == scenario]
+
+        # Use one policy since all policies receive identical arrivals
+        data = data[data["policy"] == data["policy"].iloc[0]]
+
+        # Calculate observed arrivals by floor
+        counts = data["origin"].value_counts().reindex(
+            range(settings["num_floors"]), fill_value=0
+        )
+
+        repetitions = runs.loc[
+            runs["scenario"] == scenario, "sim_seed"
+        ].nunique()
+
+        # Calculate theoretical expected arrivals by floor
+        expected = np.zeros(settings["num_floors"])
+        schedule = settings["arrival_schedule"]
+
+        for i, (start, rates) in enumerate(schedule):
+            if i + 1 < len(schedule):
+                end = schedule[i + 1][0]
+            else:
+                end = settings["end_time"]
+
+            expected += np.array(rates) * (end - start)
+
+        # Compare observed and theoretical distributions
+        summary = pd.DataFrame({
+            "Total Arrivals": counts,
+            "Avg per Run": counts / repetitions,
+            "Expected per Run": expected,
+            "Observed %": 100 * counts / counts.sum(),
+            "Expected %": 100 * expected / expected.sum()
+        })
+
+        print(summary.round(2).to_string())
+        print(f"\nAverage total arrivals: {counts.sum() / repetitions:.2f}")
+        print(f"Expected total arrivals: {expected.sum():.2f}")
+        # Statistical verification of Poisson arrivals
+        observed_mean = counts.sum() / repetitions
+        expected_mean = expected.sum()
+
+        se = np.sqrt(expected_mean / repetitions)
+        z = (observed_mean - expected_mean) / se
+        p_value = 2 * stats.norm.sf(abs(z))
+
+        print(f"\nStandard Error: {se:.3f}")
+        print(f"Z-score: {z:.3f}")
+        print(f"P-value: {p_value:.6f}")
+        print(f"Expected 95% range: "
+            f"({expected_mean - 1.96*se:.2f}, "
+            f"{expected_mean + 1.96*se:.2f})")
     

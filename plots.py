@@ -1,9 +1,10 @@
 """Plots for elevator experiments, built from the DataFrames main.py makes."""
 
 import re
-
 import matplotlib.pyplot as plt
-
+from matplotlib.ticker import MaxNLocator, PercentFormatter
+import numpy as np
+from scipy.stats import t
 
 METRIC_LABELS = {
     "mean_wait": "Mean wait (s)",
@@ -110,4 +111,65 @@ def plot_over_time(runs, passengers, scenario, bin_minutes=15, breakpoints=()):
         ax.grid(axis="y", alpha=.2)
 
     axes[0].legend(frameon=False)
+    return fig
+
+
+def plot_convergence(runs, metrics, confidence=0.95, target=5, scenario=None):
+    """Return one panel per scenario, or select a single scenario by name.
+
+    Each point is the largest relative half-width across the selected metrics
+    for one policy's first n replications. Target is in percentage points.
+    """
+    if scenario is not None:
+        runs = select(runs, scenario=scenario)
+    metrics = [metrics] if isinstance(metrics, str) else list(metrics)
+    if runs.empty or not metrics or not 0 < confidence < 1 or target <= 0:
+        raise ValueError("Provide runs, metrics, a confidence between 0 and 1 and a positive target.")
+    if "sim_seed" in runs and runs.duplicated(["scenario", "policy", "sim_seed"]).any():
+        raise ValueError("Each scenario and policy must have one row per seed.")
+
+    scenarios = runs["scenario"].unique()
+    policies = list(runs["policy"].unique())
+    fig, axes = plt.subplots(len(scenarios), 1, figsize=(9, 3.5 * len(scenarios) + .6),
+                             squeeze=False, layout="constrained")
+    fig.suptitle(f"Maximum relative half-width of {confidence:.0%} confidence intervals")
+
+    for ax, name in zip(axes.flat, scenarios):
+        subset = select(runs, scenario=name)
+        for policy, group in subset.groupby("policy", sort=False):
+            if "run_id" in group:
+                group = group.sort_values("run_id")
+            values = group[metrics].astype(float).reset_index(drop=True)
+            n = np.arange(1, len(values) + 1)
+
+            # At row n, use the first n simulation days for each metric.
+            cumulative = values.expanding(min_periods=2)
+            critical = t.ppf((1 + confidence) / 2, n - 1)
+            half_width = cumulative.std().mul(critical / np.sqrt(n), axis=0)
+            means = cumulative.mean().abs()
+            relative = 100 * half_width / means.where(means > 0)
+
+            # A zero mean or a missing observation leaves the maximum undefined.
+            complete = cumulative.count().eq(n, axis=0).all(axis=1)
+            maximum = relative.max(axis=1, skipna=False).where(complete)
+            start = min(5, max(2, len(group) - 1))
+            ax.plot(n[n >= start], maximum[n >= start], marker=".",
+                    color=f"C{policies.index(policy) % 10}", label=policy_label(policy))
+
+            status = "undefined"
+            if np.isfinite(maximum.iloc[-1]):
+                worst = relative.iloc[-1].idxmax()
+                status = f"{maximum.iloc[-1]:.2f}% ({worst})"
+            print(f"{name} / {policy}, n={len(group)}: maximum relative half-width {status}")
+
+        if not any(np.isfinite(line.get_ydata()).any() for line in ax.lines):
+            ax.text(.5, .3, "Insufficient data or zero metric mean",
+                    transform=ax.transAxes, ha="center")
+        ax.axhline(target, color="#994523", linestyle="--", label=f"{target:g}% target")
+        ax.set(title=scenario_label(name), ylabel="Maximum relative half-width", ylim=(0, None))
+        ax.yaxis.set_major_formatter(PercentFormatter(100))
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.grid(axis="y", alpha=.2)
+        ax.legend(loc="upper left", bbox_to_anchor=(1, 1), frameon=False)
+    axes[-1, 0].set_xlabel("Number of replications")
     return fig
