@@ -1,0 +1,13 @@
+metric,upgrade,unit,completed,half_width,target,estimated_total,additional
+mean_wait,More Elevators,seconds,100,0.17955215636191382,0.5,100,0
+mean_wait,LOOK Policy,seconds,100,0.24902349084377715,0.5,100,0
+mean_wait,Faster Elevators,seconds,100,0.19194124432517554,0.5,100,0
+mean_total_time,More Elevators,seconds,100,0.23478069047094408,0.5,100,0
+mean_total_time,LOOK Policy,seconds,100,0.3126432703507067,0.5,100,0
+mean_total_time,Faster Elevators,seconds,100,0.2442050684451034,0.5,100,0
+empty_floors_moved,More Elevators,floors/day,100,166.83805943432355,200.0,100,0
+empty_floors_moved,LOOK Policy,floors/day,100,137.1757874771877,200.0,100,0
+empty_floors_moved,Faster Elevators,floors/day,100,137.80767311193347,200.0,100,0
+long_wait,More Elevators,percentage points,100,0.22510683737822132,0.5,100,0
+long_wait,LOOK Policy,percentage points,100,0.2835963118914171,0.5,100,0
+long_wait,Faster Elevators,percentage points,100,0.24937127003794696,0.5,100,0

@@ -12,23 +12,22 @@ from controllers.LOOKElevatorController import LOOKElevatorController
 from elevator_simulation import Simulation
 from main import record_run
 
-
 CONFIGURATIONS = {
     "Baseline": dict(num_elevators=8, controller_type=NearestCarController, travel_per_floor=2.5),
     "More Elevators": dict(num_elevators=10, controller_type=NearestCarController, travel_per_floor=2.5),
     "LOOK Policy": dict(num_elevators=8, controller_type=LOOKElevatorController, travel_per_floor=2.5),
-    "Faster Elevators": dict(num_elevators=8, controller_type=NearestCarController, travel_per_floor=2.0),
+    "Faster Elevators": dict(num_elevators=8, controller_type=NearestCarController, travel_per_floor=2.25),
 }
 
 BUILDING = {
     "num_floors": 30,
     "arrival_schedule": [
         (0,     [1/30] + [1/300] * 29),
-        (1800,  [1/5]  + [1/300] * 29),
+        (1800,  [1/10]  + [1/300] * 29),
         (4500,  [1/30] + [1/300] * 29),
-        (12600, [1/15] + [1/200] * 29),
+        (12600, [1/20] + [1/250] * 29),
         (16200, [1/30] + [1/300] * 29),
-        (28800, [1/50] + [1/150] * 29),
+        (28800, [1/40] + [1/250] * 29),
         (34200, [1/50] + [1/300] * 29),
     ],
     "destination_dist": [30] + [1] * 29,
@@ -65,14 +64,81 @@ COLORS = {
 # The second label describes the units of the baseline-minus-upgrade difference.
 METRICS = {
     "mean_wait": ("Mean wait (s)", "Mean wait saved (s)"),
-    "p95_wait": ("95th-percentile wait (s)", "95th-percentile wait saved (s)"),
     "mean_total_time": ("Mean total time (s)", "Mean total time saved (s)"),
-    "long_wait": ("Passengers waiting over 60 s (%)", "Long-wait reduction (percentage points)"),
+    "empty_floors_moved": ("Empty floors traveled per day", "Empty floors saved per day"),
+    "long_wait": ("Chance of waiting over 60 s (%)", "Reduction in waits over 60 s (percentage points)"),
 }
 
 
-def estimate(values, counts=None, num_comparisons=1):
-    """Return the estimate and its individual 95% half-width across days."""
+# Absolute margins of error. Time targets are seconds, long waits use percentage points.
+TARGETS = {
+    "mean_wait": 0.5,
+    "mean_total_time": 0.5,
+    "empty_floors_moved": 200,  # Fleet-wide floors per day, adjustable
+    "long_wait": 0.5,
+}
+UPGRADES = [name for name in CONFIGURATIONS if name != "Baseline"]
+PAIRED_LEVEL = 1 - 0.05 / len(UPGRADES)
+
+
+def precision_figure(runs):
+    """Plot cumulative paired half-widths. Estimate fixed sample sizes from pilot SDs."""
+    from matplotlib.ticker import MaxNLocator
+
+    fig, axes = plt.subplots(2, 2, figsize=(12, 7.5), layout="constrained")
+    fig.suptitle(f"Precision of paired reductions  ·  {PAIRED_LEVEL:.2%} intervals per upgrade",
+                 fontsize=16, weight="bold")
+    summary = []
+    for ax, metric in zip(axes.flat, METRICS):
+        table = runs.pivot(index="sim_seed", columns="scenario", values=metric).sort_index()
+        if not np.isfinite(table.to_numpy(dtype=float)).all():
+            raise ValueError(f"Missing or invalid results for {metric}")
+        counts = None
+        if metric == "long_wait":
+            counts = runs.pivot(index="sim_seed", columns="scenario", values="riders")["Baseline"]
+        target = TARGETS[metric]
+        if target <= 0:
+            raise ValueError("Half-width targets must be positive.")
+        unit = {"long_wait": "percentage points", "empty_floors_moved": "floors/day"}.get(metric, "seconds")
+        n = len(table)
+        # Start at five to keep very wide early intervals from flattening the plot.
+        sizes = range(min(5, max(2, n - 1)), n + 1)
+        for name, marker in zip(UPGRADES, ["o", "s", "^"]):
+            diff = table["Baseline"] - table[name]
+            widths = []
+            for k in sizes:
+                riders = None if counts is None else counts.iloc[:k]
+                _, half = estimate(diff.iloc[:k], riders, paired=True)
+                widths.append(half)
+            ax.plot(sizes, widths, label=name, color=COLORS[name], marker=marker,
+                    markersize=4, markevery=max(1, len(widths) // 12), lw=1.9)
+
+            # Hold the pilot variability fixed and update the t critical value
+            # for each candidate sample size. Never discard completed days.
+            quantile = (1 + PAIRED_LEVEL) / 2
+            scale = widths[-1] * np.sqrt(n) / t.ppf(quantile, n - 1)
+            low = n
+            high = max(n, int(np.ceil(n * (widths[-1] / target) ** 2)))
+            while low < high:
+                mid = (low + high) // 2
+                if t.ppf(quantile, mid - 1) * scale / np.sqrt(mid) <= target:
+                    high = mid
+                else:
+                    low = mid + 1
+            summary.append(dict(metric=metric, upgrade=name, unit=unit, completed=n,
+                                half_width=widths[-1], target=target,
+                                estimated_total=low, additional=low - n))
+        ax.axhline(target, color="#34465B", linestyle="--", label=f"Target = {target:g}")
+        ax.set_title(METRICS[metric][1].split(" (")[0], loc="left", weight="bold", fontsize=11)
+        ax.set(xlabel="Matched replications", ylabel=f"Half-width ({unit})", ylim=(0, None))
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.grid(axis="y", alpha=.25)
+        ax.legend(frameon=False, fontsize=8, ncol=2)
+    return fig, pd.DataFrame(summary)
+
+
+def estimate(values, counts=None, paired=False):
+    """Return the estimate and its half-width across days."""
     n = len(values)
     if counts is None:
         center = values.mean()
@@ -84,12 +150,8 @@ def estimate(values, counts=None, num_comparisons=1):
         center = 100 * ratio
         residuals = values - ratio * counts
         se = 100 * residuals.std(ddof=1) / (np.sqrt(n) * counts.mean())
-    # Bonferroni correction
-    alpha = 0.05
-    adjusted_alpha = alpha / num_comparisons
-    critical = t.ppf(1 - adjusted_alpha / 2, n - 1)
-
-    return center, critical * se
+    level = PAIRED_LEVEL if paired else .95
+    return center, t.ppf((1 + level) / 2, n - 1) * se
 
 
 def comparison_figure(runs, paired=False):
@@ -97,13 +159,14 @@ def comparison_figure(runs, paired=False):
     names = list(CONFIGURATIONS)
     if paired:
         names.remove("Baseline")
-    fig, axes = plt.subplots(2, 2, figsize=(12, 6.8))
-    fig.subplots_adjust(left=.14, right=.97, top=.80, bottom=.09, hspace=.57, wspace=.57)
-    title = "Reductions relative to baseline" if paired else "Passenger experience by configuration"
-    subtitle = ("Positive values favor the upgrade. The vertical line marks zero change."
+    fig, axes = plt.subplots(2, 2, figsize=(13, 7.5))
+    fig.subplots_adjust(left=.13, right=.97, top=.81, bottom=.08, hspace=.55, wspace=.54)
+    title = "Reductions relative to baseline" if paired else "Passenger service and empty travel"
+    subtitle = ("Positive values favor the upgrade. Zero marks no change."
                 if paired else "Lower values are better. Long waits are weighted by passenger count.")
-    fig.text(.035, .93, title, size=19, weight="bold")
-    fig.text(.035, .875, f"{runs.sim_seed.nunique()} matched days  •  "f"{'98.33% Bonferroni-adjusted CIs' if paired else '95% CIs'}  •  "f"{subtitle}",
+    fig.text(.035, .945, title, size=19, weight="bold")
+    interval = f"{PAIRED_LEVEL:.2%} Bonferroni intervals" if paired else "Individual 95% intervals"
+    fig.text(.035, .905, f"{runs.sim_seed.nunique()} matched days  •  {interval}.  {subtitle}",
              color="#506073", size=10)
 
     for ax, (metric, labels) in zip(axes.flat, METRICS.items()):
@@ -116,8 +179,7 @@ def comparison_figure(runs, paired=False):
 
         for y, name in enumerate(names):
             values = table["Baseline"] - table[name] if paired else table[name]
-            num_comparisons = len(CONFIGURATIONS) - 1 if paired else 1
-            center, half = estimate(values, counts, num_comparisons)
+            center, half = estimate(values, counts, paired=paired)
             ax.errorbar(center, y, xerr=half, fmt="o", color=COLORS[name],
                         capsize=4, lw=2.2, markersize=7)
             ax.annotate(f"{center:+.2f}" if paired else f"{center:.2f}", (center, y),
@@ -177,7 +239,12 @@ def make_plots(runs, passengers, output_dir="figures/paired"):
     with plt.rc_context({"axes.spines.top": False, "axes.spines.right": False,
                          "axes.edgecolor": "#BAC5CF", "text.color": "#1D3146",
                          "axes.labelcolor": "#34465B", "axes.axisbelow": True}):
+        convergence, summary = precision_figure(runs)
+        summary.to_csv(output / "replication_targets.csv", index=False)
+        print(summary.round(3).to_string(index=False))
+        print("Estimated matched replications for all targets:", summary.estimated_total.max())
         figures = {
+            "paired_convergence": convergence,
             "passenger_metrics": comparison_figure(runs),
             "paired_reductions": comparison_figure(runs, paired=True),
             "wait_by_time": time_figure(riders),
@@ -190,6 +257,6 @@ def make_plots(runs, passengers, output_dir="figures/paired"):
 
 
 if __name__ == "__main__":
-    runs, elevators, passengers = run_paired_experiments(repetitions=30, base_seed=42)
+    runs, elevators, passengers = run_paired_experiments(repetitions=100, base_seed=42)
     make_plots(runs, passengers)
     plt.show()
