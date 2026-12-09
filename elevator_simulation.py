@@ -16,7 +16,7 @@ from controllers.NearestCarController import NearestCarController
 
 # PARAMETERS
 CAPACITY = 15
-TRAVEL_PER_FLOOR = 2  # seconds
+TRAVEL_PER_FLOOR = 2.5  # seconds
 DWELL_TIME = 10 # seconds
 
 
@@ -229,6 +229,7 @@ class Simulation:
         # riders may finish their trips after that time.
         while self.events:
             self.time, _, function, args = heapq.heappop(self.events)
+            self.controller.now = self.time 
             function(*args)
         if any(p.termination_time is None for p in self.passengers):
             raise RuntimeError("Event calendar emptied with passengers still waiting or riding.")

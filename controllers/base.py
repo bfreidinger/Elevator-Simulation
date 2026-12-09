@@ -11,6 +11,7 @@ class Controller(ABC):
     def __init__(self, floors, elevators):
         self.floors = floors
         self.elevators = elevators
+        self.now = 0.0  # current simulation time, kept up to date by the simulation
         self.trace = None # set by simulation when verbose to see events with timestamps
 
     @abstractmethod

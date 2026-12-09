@@ -1,11 +1,14 @@
 NOTES:
 
-TO-DO 12/8 1 pm:
- - make main.py more readable/human made
- - fix zoning controller to work for arbitrary floors/elevators
- - implement realistic policy (LOOK)
- - confidence interval function (half width reasoning)
- - start report
+TO-DO 12/8 11 pm for Holt tomorrow morning:
+ - check that the number of arrivals per floor matches each distribution and that the destination distributions are generating as expected
+ - add some screenshots of the trace where we track which events occur when to the report to justify correctness
+ - add performance metric that is probability that a customer waits at least a minute
+ - Run the three comparisons:
+      - nearest car vs LOOK
+      - nearest car with 2.5 seconds per floor traveled vs 2 seconds per floor
+      - nearest car with 
+
 
 
 What I changed in elevator_simulation.py:
